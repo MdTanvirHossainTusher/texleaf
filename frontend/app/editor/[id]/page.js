@@ -44,6 +44,11 @@ export default function EditorPage() {
   const [dialog, setDialog] = useState(null); // { type: 'prompt'|'confirm', ...props }
   const [toast, setToast] = useState('');
 
+  // resizable panes (px widths for the left file pane and right PDF pane)
+  const [leftWidth, setLeftWidth] = useState(220);
+  const [rightWidth, setRightWidth] = useState(480);
+  const [dragging, setDragging] = useState(false);
+
   const clientId = useMemo(() => Math.random().toString(36).slice(2), []);
   const stompRef = useRef(null);
   const dirtyRef = useRef(false);
@@ -52,10 +57,14 @@ export default function EditorPage() {
   const currentPathRef = useRef(null);
   const contentRef = useRef('');
   const meRef = useRef(null);
+  const leftWidthRef = useRef(220);
+  const rightWidthRef = useRef(480);
 
   currentPathRef.current = currentPath;
   contentRef.current = content;
   meRef.current = me;
+  leftWidthRef.current = leftWidth;
+  rightWidthRef.current = rightWidth;
 
   const myRole = project?.myRole || 'VIEWER';
   const readOnly = myRole === 'VIEWER';
@@ -231,6 +240,43 @@ export default function EditorPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  /* ---------- resizable panes ---------- */
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('texleaf_panes') || '{}');
+      if (saved.left) setLeftWidth(saved.left);
+      if (saved.right) setRightWidth(saved.right);
+    } catch { /* ignore */ }
+  }, []);
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  const startDrag = useCallback((e, which) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startLeft = leftWidthRef.current;
+    const startRight = rightWidthRef.current;
+    setDragging(true);
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      if (which === 'left') {
+        setLeftWidth(clamp(startLeft + dx, 150, Math.min(500, window.innerWidth - 500)));
+      } else {
+        setRightWidth(clamp(startRight - dx, 240, window.innerWidth - 420));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setDragging(false);
+      localStorage.setItem('texleaf_panes',
+        JSON.stringify({ left: leftWidthRef.current, right: rightWidthRef.current }));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
+
   /* ---------- file ops ---------- */
 
   function newFileIn(folder) {
@@ -388,7 +434,7 @@ export default function EditorPage() {
       </header>
 
       <div className="editor-layout">
-        <aside className="file-pane">
+        <aside className="file-pane" style={{ width: leftWidth }}>
           <div className="pane-head">
             <span>Files</span>
             <span className="pane-tools">
@@ -410,6 +456,9 @@ export default function EditorPage() {
             onNewInFolder={(folder) => newFileIn(folder)}
           />
         </aside>
+
+        <div className="resizer" onPointerDown={(e) => startDrag(e, 'left')}
+             title="Drag to resize" />
 
         <section className="code-pane">
           <div className="pane-head">
@@ -433,7 +482,10 @@ export default function EditorPage() {
           </div>
         </section>
 
-        <section className="pdf-pane">
+        <div className="resizer" onPointerDown={(e) => startDrag(e, 'right')}
+             title="Drag to resize" />
+
+        <section className="pdf-pane" style={{ width: rightWidth }}>
           <div className="pane-head">
             <span>
               <button className={`tab-mini ${outputTab === 'pdf' ? 'active' : ''}`}
@@ -460,6 +512,8 @@ export default function EditorPage() {
             <pre className="log-view">{log || '(no output)'}</pre>
           )}
         </section>
+
+        {dragging && <div className="drag-overlay" />}
       </div>
 
       {drawer === 'git' && (

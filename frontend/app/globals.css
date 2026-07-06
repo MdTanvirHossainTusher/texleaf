@@ -147,9 +147,17 @@ label { font-size: 12px; color: var(--muted); }
 /* ===== editor layout ===== */
 .editor-page { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .editor-layout { flex: 1; display: flex; min-height: 0; }
-.file-pane { width: 220px; min-width: 160px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
-.code-pane { flex: 1.2; min-width: 300px; display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
-.pdf-pane { flex: 1; min-width: 280px; display: flex; flex-direction: column; background: var(--panel); }
+.file-pane { flex: none; width: 220px; background: var(--panel); display: flex; flex-direction: column; overflow: hidden; }
+.code-pane { flex: 1; min-width: 220px; display: flex; flex-direction: column; min-height: 0; }
+.pdf-pane { flex: none; width: 480px; display: flex; flex-direction: column; background: var(--panel); overflow: hidden; }
+
+/* draggable splitters between panes */
+.resizer {
+  flex: none; width: 6px; cursor: col-resize; background: var(--border);
+  transition: background .12s ease; position: relative;
+}
+.resizer:hover, .resizer:active { background: var(--accent); }
+.drag-overlay { position: fixed; inset: 0; z-index: 100; cursor: col-resize; }
 
 .pane-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -293,6 +301,8 @@ label { font-size: 12px; color: var(--muted); }
 /* responsive */
 @media (max-width: 900px) {
   .editor-layout { flex-direction: column; }
-  .file-pane { width: 100%; max-height: 160px; }
+  .file-pane { width: 100% !important; max-height: 160px; }
+  .pdf-pane { width: 100% !important; }
   .pdf-pane, .code-pane { min-height: 260px; }
+  .resizer { display: none; }
 }
