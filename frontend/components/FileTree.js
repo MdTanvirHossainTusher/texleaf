@@ -1,38 +1,76 @@
 'use client';
 
-function Node({ node, depth, currentPath, rootFile, onOpen }) {
-  const isFolder = node.type === 'folder';
-  const icon = isFolder ? '📁'
-    : node.name.endsWith('.tex') ? '📄'
-    : node.name.endsWith('.bib') ? '📚'
-    : /\.(png|jpe?g|gif|svg)$/i.test(node.name) ? '🖼' : '📃';
+import { useState } from 'react';
 
-  return (
-    <>
-      <div
-        className={`tree-row ${node.path === currentPath ? 'active' : ''}`}
-        style={{ paddingLeft: 10 + depth * 14 }}
-        onClick={() => !isFolder && onOpen(node.path)}
-      >
-        <span className="tree-icon">{icon}</span>
-        {node.name}
-        {node.path === rootFile && <span className="badge" style={{ marginLeft: 6 }}>main</span>}
-      </div>
-      {isFolder && (node.children || []).map((child) => (
-        <Node key={child.path} node={child} depth={depth + 1}
-              currentPath={currentPath} rootFile={rootFile} onOpen={onOpen} />
-      ))}
-    </>
-  );
+function iconFor(node) {
+  if (node.type === 'folder') return '📁';
+  const n = node.name.toLowerCase();
+  if (n.endsWith('.tex')) return '📄';
+  if (n.endsWith('.bib')) return '📚';
+  if (/\.(png|jpe?g|gif|svg|pdf)$/i.test(n)) return '🖼';
+  return '📃';
 }
 
-export default function FileTree({ tree, currentPath, rootFile, onOpen }) {
+function Nodes({ nodes, depth, collapsed, toggle, currentPath, rootFile,
+                 onOpen, onRename, onDelete, onNewInFolder }) {
+  return nodes.map((node) => {
+    const isFolder = node.type === 'folder';
+    const isCollapsed = collapsed.has(node.path);
+    return (
+      <div key={node.path}>
+        <div
+          className={`tree-row ${node.path === currentPath ? 'active' : ''}`}
+          style={{ paddingLeft: 6 + depth * 13 }}
+          onClick={() => (isFolder ? toggle(node.path) : onOpen(node.path))}
+        >
+          <span className="tree-caret">{isFolder ? (isCollapsed ? '▸' : '▾') : ''}</span>
+          <span className="tree-icon">{iconFor(node)}</span>
+          <span className="tree-name">{node.name}</span>
+          {node.path === rootFile && <span className="badge">main</span>}
+
+          <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
+            {isFolder && (
+              <button className="row-act tip tip-left" data-tip="New file here"
+                      onClick={() => onNewInFolder(node.path)}>＋</button>
+            )}
+            <button className="row-act tip tip-left" data-tip="Rename / move"
+                    onClick={() => onRename(node)}>✎</button>
+            <button className="row-act tip tip-left danger" data-tip={`Delete ${isFolder ? 'folder' : 'file'}`}
+                    onClick={() => onDelete(node)}>🗑</button>
+          </span>
+        </div>
+
+        {isFolder && !isCollapsed && (
+          <Nodes
+            nodes={node.children || []} depth={depth + 1}
+            collapsed={collapsed} toggle={toggle}
+            currentPath={currentPath} rootFile={rootFile}
+            onOpen={onOpen} onRename={onRename} onDelete={onDelete} onNewInFolder={onNewInFolder}
+          />
+        )}
+      </div>
+    );
+  });
+}
+
+export default function FileTree({ tree, currentPath, rootFile, onOpen, onRename, onDelete, onNewInFolder }) {
+  const [collapsed, setCollapsed] = useState(new Set());
+
+  const toggle = (path) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
   return (
     <div className="file-tree">
-      {tree.map((node) => (
-        <Node key={node.path} node={node} depth={0}
-              currentPath={currentPath} rootFile={rootFile} onOpen={onOpen} />
-      ))}
+      <Nodes
+        nodes={tree} depth={0} collapsed={collapsed} toggle={toggle}
+        currentPath={currentPath} rootFile={rootFile}
+        onOpen={onOpen} onRename={onRename} onDelete={onDelete} onNewInFolder={onNewInFolder}
+      />
     </div>
   );
 }

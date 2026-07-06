@@ -36,6 +36,14 @@ public class Project {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
+    /** Git remote username (stored so the user enters it only once). */
+    @Column(name = "git_username")
+    private String gitUsername;
+
+    /** Git personal access token, encrypted at rest (never returned to clients). */
+    @Column(name = "git_token_enc", columnDefinition = "text")
+    private String gitTokenEnc;
+
     public void touch() {
         this.updatedAt = Instant.now();
     }

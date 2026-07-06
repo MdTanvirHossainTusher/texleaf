@@ -161,12 +161,48 @@ label { font-size: 12px; color: var(--muted); }
 
 .file-tree { overflow-y: auto; flex: 1; padding: 6px 0; }
 .tree-row {
-  padding: 4px 10px; cursor: pointer; font-size: 13px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 2px;
+  padding: 4px 8px 4px 0; cursor: pointer; font-size: 13px;
+  white-space: nowrap;
 }
 .tree-row:hover { background: var(--panel-2); }
 .tree-row.active { background: #2b3a31; }
-.tree-icon { margin-right: 6px; }
+.tree-caret { width: 12px; flex: none; color: var(--muted); font-size: 9px; text-align: center; }
+.tree-icon { flex: none; margin-right: 4px; }
+.tree-name { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.tree-row .badge { flex: none; margin-left: 4px; }
+
+/* per-row hover actions */
+.tree-actions {
+  display: flex; gap: 1px; flex: none;
+  opacity: 0; transition: opacity .12s ease;
+}
+.tree-row:hover .tree-actions { opacity: 1; }
+.row-act {
+  background: none; border: none; cursor: pointer;
+  color: var(--muted); font-size: 12px; padding: 2px 4px; border-radius: 5px; line-height: 1;
+}
+.row-act:hover { background: rgba(255,255,255,.10); color: var(--text); }
+.row-act.danger:hover { background: #3a2626; color: #ffb1b1; }
+
+/* modern hover tooltip (replaces native title=) */
+.tip { position: relative; }
+.tip::after {
+  content: attr(data-tip);
+  position: absolute; top: 100%; left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #0d1117; color: #e6edf3; border: 1px solid var(--border);
+  padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 500;
+  white-space: nowrap; opacity: 0; pointer-events: none;
+  transition: opacity .12s ease .15s; z-index: 80;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45);
+}
+.tip:hover::after { opacity: 1; }
+/* left-positioned variant for file-tree rows (avoids clipping in the scroll area) */
+.tip-left::after {
+  top: 50%; left: auto; right: 100%;
+  transform: translateY(-50%) translateX(-6px);
+}
 
 .cm-wrap { flex: 1; min-height: 0; overflow: auto; }
 .cm-wrap .cm-editor { height: 100%; font-size: 14px; }
@@ -215,6 +251,11 @@ label { font-size: 12px; color: var(--muted); }
 }
 .commit-row { border-bottom: 1px solid var(--border); padding: 8px 0; font-size: 13px; }
 .sha { color: var(--accent-hover); }
+.cred-badge {
+  font-size: 10px; padding: 1px 7px; border-radius: 10px; margin-left: 4px;
+  background: #24513a; color: #9fe6bd; border: 1px solid #2e6b4c;
+}
+.cred-badge.off { background: var(--panel-2); color: var(--muted); border-color: var(--border); }
 
 /* chat */
 .drawer.chat { width: 300px; }
@@ -225,6 +266,29 @@ label { font-size: 12px; color: var(--muted); }
 }
 .chat-msg.mine { align-self: flex-end; background: #24513a; }
 .chat-user { font-weight: 700; font-size: 11px; color: var(--accent-hover); display: block; }
+
+/* stale-build / compile-failed banner over the PDF pane */
+.stale-banner {
+  background: #4a2f1c;
+  color: #ffcf9e;
+  border-bottom: 1px solid #6b4423;
+  padding: 7px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.stale-banner:hover { background: #5a3a22; }
+.stale-banner u { color: #ffd9b0; }
+
+/* toast */
+.toast {
+  position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 10px 16px; font-size: 13px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 60; cursor: pointer;
+  max-width: 90vw;
+}
 
 /* responsive */
 @media (max-width: 900px) {

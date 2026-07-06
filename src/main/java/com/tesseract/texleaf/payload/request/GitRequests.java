@@ -12,7 +12,9 @@ public final class GitRequests {
 
     public record RemoteRequest(@NotBlank String url) {}
 
-    public record GitCredentialsRequest(String username, String password) {}
+    public record GitCredentialsRequest(String username, String password, Boolean force) {}
+
+    public record SaveCredentialsRequest(String username, String token) {}
 
     public record RevertRequest(@NotBlank String sha, String path) {}
 }

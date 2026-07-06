@@ -13,6 +13,8 @@ import FileTree from '@/components/FileTree';
 import GitDrawer from '@/components/GitDrawer';
 import ChatDrawer from '@/components/ChatDrawer';
 import ShareModal from '@/components/ShareModal';
+import PromptModal from '@/components/PromptModal';
+import ConfirmModal from '@/components/ConfirmModal';
 
 const CodeMirror = dynamic(() => import('@uiw/react-codemirror'), { ssr: false });
 
@@ -33,10 +35,14 @@ export default function EditorPage() {
   const [log, setLog] = useState('');
   const [errCount, setErrCount] = useState(0);
   const [outputTab, setOutputTab] = useState('pdf');
+  const [compileFailed, setCompileFailed] = useState(false);
+  const [firstError, setFirstError] = useState(null);
   const [drawer, setDrawer] = useState(null); // 'git' | 'chat' | null
   const [shareOpen, setShareOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
-  const [online, setOnline] = useState({}); // username -> lastSeen
+  const [online, setOnline] = useState([]); // usernames currently connected (excluding me)
+  const [dialog, setDialog] = useState(null); // { type: 'prompt'|'confirm', ...props }
+  const [toast, setToast] = useState('');
 
   const clientId = useMemo(() => Math.random().toString(36).slice(2), []);
   const stompRef = useRef(null);
@@ -135,15 +141,19 @@ export default function EditorPage() {
       const result = await api(`/api/projects/${projectId}/compile`, { method: 'POST' });
       setLog(result.log || '(no output)');
       setErrCount(result.errors?.length || 0);
+      setFirstError(result.errors?.[0] || null);
       if (result.compiled) {
+        setCompileFailed(false);
         setCompileState('✓ ' + new Date().toLocaleTimeString());
         await refreshPdf();
         setOutputTab('pdf');
       } else {
+        setCompileFailed(true);
         setCompileState('✗ failed');
         setOutputTab('log');
       }
     } catch (e) {
+      setCompileFailed(true);
       setCompileState('✗ ' + e.message);
     } finally {
       setCompiling(false);
@@ -161,12 +171,6 @@ export default function EditorPage() {
       reconnectDelay: 3000
     });
 
-    const touch = (user) => {
-      if (user && user !== meRef.current?.username) {
-        setOnline((prev) => ({ ...prev, [user]: Date.now() }));
-      }
-    };
-
     stomp.onConnect = () => {
       stomp.subscribe(`/topic/project/${projectId}`, (frame) => {
         const msg = JSON.parse(frame.body);
@@ -178,32 +182,17 @@ export default function EditorPage() {
               dirtyRef.current = false;
               setSaveState(`updated by ${msg.user}`);
             }
-            touch(msg.user);
             break;
           case 'presence':
-            if (msg.status === 'leave') {
-              setOnline((prev) => {
-                const next = { ...prev };
-                delete next[msg.user];
-                return next;
-              });
-            } else {
-              touch(msg.user);
-              if (msg.user !== meRef.current?.username && msg.status === 'join') {
-                stomp.publish({
-                  destination: `/app/project/${projectId}/presence`,
-                  body: JSON.stringify({ status: 'ping' })
-                });
-              }
-            }
+            // server sends the authoritative roster; show everyone but ourselves
+            setOnline((msg.users || []).filter((u) => u !== meRef.current?.username));
             break;
           case 'chat':
-            touch(msg.user);
-            setChatMessages((prev) => [...prev, msg]);
+            // append unless we already have it (history + own echo can overlap)
+            setChatMessages((prev) =>
+              prev.some((m) => m.id && m.id === msg.id) ? prev : [...prev, msg]);
             break;
           case 'cursor':
-            touch(msg.user);
-            break;
           default:
             break;
         }
@@ -217,16 +206,7 @@ export default function EditorPage() {
     stomp.activate();
     stompRef.current = stomp;
 
-    const expiry = setInterval(() => {
-      setOnline((prev) => {
-        const now = Date.now();
-        const next = Object.fromEntries(Object.entries(prev).filter(([, t]) => now - t < 90000));
-        return Object.keys(next).length === Object.keys(prev).length ? prev : next;
-      });
-    }, 30000);
-
     return () => {
-      clearInterval(expiry);
       if (stomp.connected) {
         stomp.publish({
           destination: `/app/project/${projectId}/presence`,
@@ -245,25 +225,46 @@ export default function EditorPage() {
     });
   }, [projectId]);
 
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   /* ---------- file ops ---------- */
 
-  async function newFile() {
-    const path = prompt('New file path (e.g. chapters/intro.tex):');
-    if (!path) return;
-    try {
-      await api(`/api/projects/${projectId}/files`, { method: 'POST', body: { path, type: 'file' } });
-      await loadTree();
-      openFile(path);
-    } catch (e) { alert(e.message); }
+  function newFileIn(folder) {
+    const prefix = folder ? folder.replace(/\/?$/, '/') : '';
+    setDialog({
+      type: 'prompt',
+      title: 'New file',
+      label: 'File path',
+      initialValue: prefix,
+      placeholder: 'chapters/intro.tex',
+      hint: 'Use / to place the file inside a folder — folders are created as needed.',
+      confirmLabel: 'Create file',
+      onSubmit: async (path) => {
+        await api(`/api/projects/${projectId}/files`, { method: 'POST', body: { path, type: 'file' } });
+        await loadTree();
+        await openFile(path);
+      },
+    });
   }
 
-  async function newFolder() {
-    const path = prompt('New folder path:');
-    if (!path) return;
-    try {
-      await api(`/api/projects/${projectId}/files`, { method: 'POST', body: { path, type: 'folder' } });
-      loadTree();
-    } catch (e) { alert(e.message); }
+  function newFile() { newFileIn(''); }
+
+  function newFolder() {
+    setDialog({
+      type: 'prompt',
+      title: 'New folder',
+      label: 'Folder path',
+      placeholder: 'figures',
+      confirmLabel: 'Create folder',
+      onSubmit: async (path) => {
+        await api(`/api/projects/${projectId}/files`, { method: 'POST', body: { path, type: 'folder' } });
+        await loadTree();
+      },
+    });
   }
 
   async function uploadFiles(files) {
@@ -274,37 +275,58 @@ export default function EditorPage() {
         await api(`/api/projects/${projectId}/files/upload`, { method: 'POST', body: form });
       }
       loadTree();
-    } catch (e) { alert(e.message); }
+    } catch (e) { setToast(e.message); }
   }
 
-  async function renameCurrent() {
-    if (!currentPath) return;
-    const to = prompt('Rename/move to:', currentPath);
-    if (!to || to === currentPath) return;
-    try {
-      await api(`/api/projects/${projectId}/files/rename`, { method: 'POST', body: { from: currentPath, to } });
-      setCurrentPath(to);
-      loadTree();
-    } catch (e) { alert(e.message); }
+  function renamePath(from) {
+    if (!from) return;
+    setDialog({
+      type: 'prompt',
+      title: 'Rename / move',
+      label: 'New path',
+      initialValue: from,
+      confirmLabel: 'Rename',
+      onSubmit: async (to) => {
+        if (to === from) return;
+        await api(`/api/projects/${projectId}/files/rename`, { method: 'POST', body: { from, to } });
+        if (currentPathRef.current === from) setCurrentPath(to);
+        await loadTree();
+      },
+    });
   }
 
-  async function deleteCurrent() {
-    if (!currentPath || !confirm(`Delete ${currentPath}?`)) return;
-    try {
-      await api(`/api/projects/${projectId}/files?path=${encodeURIComponent(currentPath)}`, { method: 'DELETE' });
-      remoteUpdateRef.current = true;
-      setCurrentPath(null);
-      setContent('');
-      loadTree();
-    } catch (e) { alert(e.message); }
+  function deletePath(path, isFolder) {
+    if (!path) return;
+    setDialog({
+      type: 'confirm',
+      title: `Delete ${isFolder ? 'folder' : 'file'}`,
+      message: isFolder
+        ? `Delete the folder "${path}" and everything inside it? If it was committed you can still restore it from Git history.`
+        : `Delete "${path}"? If it was committed you can still restore it from Git history.`,
+      confirmLabel: 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        await api(`/api/projects/${projectId}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+        if (currentPathRef.current === path || (isFolder && currentPathRef.current?.startsWith(path + '/'))) {
+          remoteUpdateRef.current = true;
+          setCurrentPath(null);
+          setContent('');
+        }
+        await loadTree();
+      },
+    });
   }
+
+  function renameCurrent() { renamePath(currentPath); }
+  function deleteCurrent() { deletePath(currentPath, false); }
 
   async function setAsMain() {
-    if (!currentPath?.endsWith('.tex')) { alert('Select a .tex file first'); return; }
+    if (!currentPath?.endsWith('.tex')) { setToast('Select a .tex file first'); return; }
     try {
       const p = await api(`/api/projects/${projectId}`, { method: 'PUT', body: { rootFile: currentPath } });
       setProject(p);
-    } catch (e) { alert(e.message); }
+      setToast(`“${currentPath}” is now the main file`);
+    } catch (e) { setToast(e.message); }
   }
 
   const reloadWorkingTree = useCallback(async () => {
@@ -329,6 +351,9 @@ export default function EditorPage() {
         await loadTree();
         await openFile(p.rootFile).catch(() => {});
         refreshPdf();
+        api(`/api/projects/${projectId}/chat`)
+          .then((history) => setChatMessages(history || []))
+          .catch(() => {});
       } catch (e) {
         if (e.status !== 401) alert('Failed to load project: ' + e.message);
       }
@@ -348,8 +373,8 @@ export default function EditorPage() {
         <span className="muted">main: {project.rootFile}</span>
         <div className="spacer" />
         <div className="presence" title="Online collaborators">
-          {Object.keys(online).map((u) => (
-            <span key={u} className="avatar" title={u}>{u[0].toUpperCase()}</span>
+          {online.map((u) => (
+            <span key={u} className="avatar" title={`${u} (online)`}>{u[0].toUpperCase()}</span>
           ))}
         </div>
         <span className="muted">{saveState}</span>
@@ -367,24 +392,32 @@ export default function EditorPage() {
           <div className="pane-head">
             <span>Files</span>
             <span className="pane-tools">
-              <button className="icon-btn" title="New file" onClick={newFile}>＋📄</button>
-              <button className="icon-btn" title="New folder" onClick={newFolder}>＋📁</button>
-              <label className="icon-btn" title="Upload" style={{ cursor: 'pointer' }}>
-                ⬆<input type="file" multiple style={{ display: 'none' }}
+              <button className="icon-btn tip" data-tip="New file" onClick={newFile}>＋📄</button>
+              <button className="icon-btn tip" data-tip="New folder" onClick={newFolder}>＋📁</button>
+              <label className="icon-btn tip" data-tip="Upload files" style={{ cursor: 'pointer' }}>
+                📤<input type="file" multiple style={{ display: 'none' }}
                         onChange={(e) => { uploadFiles([...e.target.files]); e.target.value = ''; }} />
               </label>
             </span>
           </div>
-          <FileTree tree={tree} currentPath={currentPath} rootFile={project.rootFile} onOpen={openFile} />
+          <FileTree
+            tree={tree}
+            currentPath={currentPath}
+            rootFile={project.rootFile}
+            onOpen={openFile}
+            onRename={(node) => renamePath(node.path)}
+            onDelete={(node) => deletePath(node.path, node.type === 'folder')}
+            onNewInFolder={(folder) => newFileIn(folder)}
+          />
         </aside>
 
         <section className="code-pane">
           <div className="pane-head">
             <span className="mono">{currentPath || '—'}</span>
             <span className="pane-tools">
-              <button className="icon-btn" title="Set as main file" onClick={setAsMain}>⭐ main</button>
-              <button className="icon-btn" title="Rename" onClick={renameCurrent}>✏</button>
-              <button className="icon-btn" title="Delete" onClick={deleteCurrent}>🗑</button>
+              <button className="icon-btn tip" data-tip="Set as main .tex file" onClick={setAsMain}>★ main</button>
+              <button className="icon-btn tip" data-tip="Rename / move" onClick={renameCurrent}>✎</button>
+              <button className="icon-btn tip danger" data-tip="Delete" onClick={deleteCurrent}>🗑</button>
             </span>
           </div>
           <div className="cm-wrap">
@@ -412,6 +445,13 @@ export default function EditorPage() {
             </span>
             <span className="pane-tools"><span className="muted">{compileState}</span></span>
           </div>
+          {compileFailed && (
+            <div className="stale-banner" onClick={() => setOutputTab('log')}>
+              ⚠ Latest compile failed{firstError ? ` — ${firstError.message}` : ''}.
+              {pdfUrl && outputTab === 'pdf' ? ' Showing the last successful build.' : ''}
+              {' '}<u>See log</u>
+            </div>
+          )}
           {outputTab === 'pdf' ? (
             pdfUrl
               ? <iframe className="pdf-frame" src={pdfUrl} title="PDF preview" />
@@ -433,6 +473,13 @@ export default function EditorPage() {
       {shareOpen && (
         <ShareModal projectId={projectId} myRole={myRole} onClose={() => setShareOpen(false)} />
       )}
+      {dialog?.type === 'prompt' && (
+        <PromptModal {...dialog} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.type === 'confirm' && (
+        <ConfirmModal {...dialog} onClose={() => setDialog(null)} />
+      )}
+      {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
     </div>
   );
 }

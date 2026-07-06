@@ -17,7 +17,7 @@ public final class GitResponses {
 
     public record FileAtCommitResponse(String path, String sha, String content) {}
 
-    public record RemoteResponse(String url) {}
+    public record RemoteResponse(String url, String username, boolean hasCredentials) {}
 
     public record GitOpResponse(String result) {}
 }

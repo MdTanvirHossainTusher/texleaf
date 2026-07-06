@@ -13,7 +13,8 @@ export default function GitDrawer({ projectId, onClose, onWorkingTreeChanged }) 
   const [branches, setBranches] = useState([]);
   const [newBranch, setNewBranch] = useState('');
   const [remoteUrl, setRemoteUrl] = useState('');
-  const [creds, setCreds] = useState({ username: '', password: '' });
+  const [creds, setCreds] = useState({ username: '', token: '' });
+  const [hasCreds, setHasCreds] = useState(false);
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
 
@@ -39,6 +40,8 @@ export default function GitDrawer({ projectId, onClose, onWorkingTreeChanged }) 
     try {
       const r = await api(`/api/projects/${projectId}/git/remote`);
       setRemoteUrl(r.url || '');
+      setHasCreds(!!r.hasCredentials);
+      setCreds((c) => ({ username: r.username || '', token: '' }));
     } catch (e) { setError(e.message); }
   }, [projectId]);
 
@@ -110,11 +113,39 @@ export default function GitDrawer({ projectId, onClose, onWorkingTreeChanged }) 
     } catch (e) { setError(e.message); }
   }
 
-  async function remoteOp(op) {
+  async function saveCredentials() {
+    if (!creds.username.trim()) { setError('Enter a username'); return; }
+    if (!hasCreds && !creds.token.trim()) { setError('Enter a personal access token'); return; }
     setError('');
-    setOutput(op + '…');
     try {
-      const r = await api(`/api/projects/${projectId}/git/${op}`, { method: 'POST', body: creds });
+      const r = await api(`/api/projects/${projectId}/git/credentials`, {
+        method: 'PUT',
+        body: { username: creds.username.trim(), token: creds.token.trim() },
+      });
+      setHasCreds(!!r.hasCredentials);
+      setCreds({ username: r.username || '', token: '' });
+      setOutput('Credentials saved — Push and Pull will use them automatically.');
+    } catch (e) { setError(e.message); }
+  }
+
+  async function clearCredentials() {
+    setError('');
+    try {
+      await api(`/api/projects/${projectId}/git/credentials`, { method: 'DELETE' });
+      setHasCreds(false);
+      setCreds({ username: '', token: '' });
+      setOutput('Saved credentials cleared.');
+    } catch (e) { setError(e.message); }
+  }
+
+  async function remoteOp(op, { force = false } = {}) {
+    if (force && !confirm('Force push overwrites the remote branch with your project history. Continue?')) return;
+    setError('');
+    setOutput((op === 'push' && force ? 'force push' : op) + '…');
+    try {
+      // credentials are read from what's saved on the server; nothing sent here
+      const body = op === 'push' ? { force } : {};
+      const r = await api(`/api/projects/${projectId}/git/${op}`, { method: 'POST', body });
       setOutput(r.result);
       if (op === 'pull') onWorkingTreeChanged?.();
     } catch (e) { setOutput(''); setError(e.message); }
@@ -207,14 +238,34 @@ export default function GitDrawer({ projectId, onClose, onWorkingTreeChanged }) 
                    onChange={(e) => setRemoteUrl(e.target.value)} />
             <button className="btn" onClick={saveRemote}>Set</button>
           </div>
-          <label>Credentials (username + password/token, not stored)</label>
+
+          <label>Credentials {hasCreds
+            ? <span className="cred-badge">✓ saved</span>
+            : <span className="cred-badge off">not saved</span>}</label>
           <input placeholder="username" autoComplete="off" value={creds.username}
                  onChange={(e) => setCreds({ ...creds, username: e.target.value })} />
-          <input type="password" placeholder="password or token" autoComplete="off" value={creds.password}
-                 onChange={(e) => setCreds({ ...creds, password: e.target.value })} />
+          <input type="password" autoComplete="off" value={creds.token}
+                 placeholder={hasCreds ? 'token saved — leave blank to keep, or type to replace' : 'personal access token (PAT)'}
+                 onChange={(e) => setCreds({ ...creds, token: e.target.value })} />
           <div className="row">
+            <button className="btn primary" onClick={saveCredentials}>
+              {hasCreds ? 'Update' : 'Save'} credentials
+            </button>
+            {hasCreds && <button className="btn danger" onClick={clearCredentials}>Clear</button>}
+          </div>
+          <div className="muted small-text">
+            Stored encrypted on the server and reused for every Push/Pull, so you enter them once.
+            The token is never sent back to the browser.
+          </div>
+
+          <div className="row" style={{ marginTop: 10 }}>
             <button className="btn primary" onClick={() => remoteOp('push')}>⬆ Push</button>
             <button className="btn" onClick={() => remoteOp('pull')}>⬇ Pull</button>
+            <button className="btn danger" onClick={() => remoteOp('push', { force: true })}>⬆ Force push</button>
+          </div>
+          <div className="muted small-text">
+            Pushing to a brand-new repo that has a README? Use <b>Pull</b> once to merge it, then Push —
+            or <b>Force push</b> to make your project the source of truth.
           </div>
         </div>
       )}

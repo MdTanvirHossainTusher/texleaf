@@ -10,6 +10,7 @@ import com.tesseract.texleaf.payload.request.GitRequests.CommitRequest;
 import com.tesseract.texleaf.payload.request.GitRequests.GitCredentialsRequest;
 import com.tesseract.texleaf.payload.request.GitRequests.RemoteRequest;
 import com.tesseract.texleaf.payload.request.GitRequests.RevertRequest;
+import com.tesseract.texleaf.payload.request.GitRequests.SaveCredentialsRequest;
 import com.tesseract.texleaf.payload.response.GitResponses.BranchResponse;
 import com.tesseract.texleaf.payload.response.GitResponses.CommitResponse;
 import com.tesseract.texleaf.payload.response.GitResponses.DiffResponse;
@@ -17,7 +18,9 @@ import com.tesseract.texleaf.payload.response.GitResponses.FileAtCommitResponse;
 import com.tesseract.texleaf.payload.response.GitResponses.GitOpResponse;
 import com.tesseract.texleaf.payload.response.GitResponses.GitStatusResponse;
 import com.tesseract.texleaf.payload.response.GitResponses.RemoteResponse;
+import com.tesseract.texleaf.model.entity.Project;
 import com.tesseract.texleaf.service.AccessService;
+import com.tesseract.texleaf.service.GitCredentialService;
 import com.tesseract.texleaf.service.GitService;
 import com.tesseract.texleaf.service.StorageService;
 import jakarta.validation.Valid;
@@ -37,6 +40,7 @@ public class GitController {
     private final GitService git;
     private final AccessService access;
     private final StorageService storage;
+    private final GitCredentialService credentials;
 
     @GetMapping("/status")
     public ResponseEntity<ApiResponse<GitStatusResponse>> status(@PathVariable Long id, Principal principal) {
@@ -117,7 +121,10 @@ public class GitController {
 
     @GetMapping("/remote")
     public ResponseEntity<ApiResponse<RemoteResponse>> remote(@PathVariable Long id, Principal principal) {
-        return ResponseBuilder.ok(new RemoteResponse(git.remoteUrl(dir(id, principal, ProjectRole.VIEWER))),
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.VIEWER);
+        String url = git.remoteUrl(storage.projectDir(id));
+        return ResponseBuilder.ok(
+                new RemoteResponse(url, project.getGitUsername(), credentials.hasStoredCredentials(project)),
                 SuccessCodes.REMOTE_FETCHED, "Remote fetched");
     }
 
@@ -125,16 +132,42 @@ public class GitController {
     public ResponseEntity<ApiResponse<RemoteResponse>> setRemote(@PathVariable Long id,
                                                                  @Valid @RequestBody RemoteRequest request,
                                                                  Principal principal) {
-        git.setRemote(dir(id, principal, ProjectRole.OWNER), request.url());
-        return ResponseBuilder.ok(new RemoteResponse(request.url()),
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.OWNER);
+        git.setRemote(storage.projectDir(id), request.url());
+        return ResponseBuilder.ok(
+                new RemoteResponse(request.url(), project.getGitUsername(), credentials.hasStoredCredentials(project)),
                 SuccessCodes.REMOTE_SET, "Remote origin set");
+    }
+
+    @PutMapping("/credentials")
+    public ResponseEntity<ApiResponse<RemoteResponse>> saveCredentials(@PathVariable Long id,
+                                                                       @RequestBody SaveCredentialsRequest request,
+                                                                       Principal principal) {
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.EDITOR);
+        credentials.save(project, request.username(), request.token());
+        String url = git.remoteUrl(storage.projectDir(id));
+        return ResponseBuilder.ok(
+                new RemoteResponse(url, project.getGitUsername(), credentials.hasStoredCredentials(project)),
+                SuccessCodes.CREDENTIALS_SAVED, "Git credentials saved");
+    }
+
+    @DeleteMapping("/credentials")
+    public ResponseEntity<ApiResponse<RemoteResponse>> clearCredentials(@PathVariable Long id, Principal principal) {
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.EDITOR);
+        credentials.clear(project);
+        String url = git.remoteUrl(storage.projectDir(id));
+        return ResponseBuilder.ok(new RemoteResponse(url, null, false),
+                SuccessCodes.CREDENTIALS_CLEARED, "Git credentials cleared");
     }
 
     @PostMapping("/push")
     public ResponseEntity<ApiResponse<GitOpResponse>> push(@PathVariable Long id,
                                                            @RequestBody GitCredentialsRequest request,
                                                            Principal principal) {
-        String result = git.push(dir(id, principal, ProjectRole.EDITOR), request.username(), request.password());
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.EDITOR);
+        boolean force = Boolean.TRUE.equals(request.force());
+        var creds = credentials.resolve(project, request.username(), request.password());
+        String result = git.push(storage.projectDir(id), creds.username(), creds.token(), force);
         return ResponseBuilder.ok(new GitOpResponse(result), SuccessCodes.PUSHED, "Push finished");
     }
 
@@ -142,7 +175,9 @@ public class GitController {
     public ResponseEntity<ApiResponse<GitOpResponse>> pull(@PathVariable Long id,
                                                            @RequestBody GitCredentialsRequest request,
                                                            Principal principal) {
-        String result = git.pull(dir(id, principal, ProjectRole.EDITOR), request.username(), request.password());
+        Project project = access.require(id, access.currentUser(principal), ProjectRole.EDITOR);
+        var creds = credentials.resolve(project, request.username(), request.password());
+        String result = git.pull(storage.projectDir(id), creds.username(), creds.token());
         return ResponseBuilder.ok(new GitOpResponse(result), SuccessCodes.PULLED, "Pull finished");
     }
 

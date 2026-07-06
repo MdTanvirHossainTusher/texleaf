@@ -18,17 +18,16 @@ import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
-import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.URIish;
-import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.treewalk.TreeWalk;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -199,8 +198,10 @@ public class GitService {
 
     public void setRemote(Path dir, String url) {
         try (Git git = Git.open(dir.toFile())) {
-            git.remoteSetUrl().setRemoteName("origin").setRemoteUri(new URIish(url)).call();
-        } catch (GitAPIException | IOException e) {
+            new URIish(url); // validate syntax
+            setRemoteUrl(git, url);
+            ensureFetchRefSpec(git); // without this, fetch/pull have no refspec -> "Nothing to fetch"
+        } catch (IOException e) {
             throw TexleafException.gitError(e.getMessage());
         } catch (URISyntaxException e) {
             throw TexleafException.invalidRemoteUrl(url);
@@ -215,56 +216,150 @@ public class GitService {
         }
     }
 
-    public String push(Path dir, String username, String password) {
+    public String push(Path dir, String username, String password, boolean force) {
         try (Git git = Git.open(dir.toFile())) {
-            if (remoteUrl(dir) == null) throw TexleafException.noRemote();
+            String origUrl = remoteUrl(dir);
+            if (origUrl == null) throw TexleafException.noRemote();
             String branch = git.getRepository().getBranch();
-            Iterable<PushResult> results = git.push()
-                    .setRemote("origin")
-                    .add(branch)
-                    .setCredentialsProvider(credentials(username, password))
-                    .call();
-            StringBuilder sb = new StringBuilder();
-            for (PushResult r : results) {
-                for (RemoteRefUpdate update : r.getRemoteUpdates()) {
-                    sb.append(update.getRemoteName()).append(": ").append(update.getStatus());
-                    if (update.getMessage() != null) sb.append(" (").append(update.getMessage()).append(')');
-                    sb.append('\n');
+            ensureFetchRefSpec(git); // needed for the integrate-before-push pull to fetch anything
+
+            // embed credentials in URL — UsernamePasswordCredentialsProvider can be flaky with GH
+            String authUrl = embedCredentials(origUrl, username, password);
+            setRemoteUrl(git, authUrl);
+
+            try {
+                StringBuilder sb = new StringBuilder();
+                if (!force) {
+                    // integrate remote history first so the push is a fast-forward
+                    try {
+                        var pullResult = git.pull()
+                                .setRemote("origin")
+                                .setRemoteBranchName(branch)
+                                .setRebase(true)
+                                .call();
+                        sb.append(pullResult.isSuccessful()
+                                ? "Pulled remote changes\n"
+                                : "Pull had conflicts — resolve, commit, then push again\n");
+                    } catch (Exception e) {
+                        // empty remote or no upstream yet: nothing to integrate, carry on to push
+                        sb.append("Pull skipped: ").append(redact(rootMessage(e))).append('\n');
+                    }
                 }
+
+                Iterable<PushResult> results = git.push()
+                        .setRemote("origin")
+                        .add(branch)
+                        .setForce(force)
+                        .call();
+
+                boolean rejected = false;
+                for (PushResult r : results) {
+                    for (RemoteRefUpdate update : r.getRemoteUpdates()) {
+                        if (update.getStatus() == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) rejected = true;
+                        sb.append(update.getRemoteName()).append(": ").append(update.getStatus());
+                        if (update.getMessage() != null) sb.append(" (").append(update.getMessage()).append(')');
+                        sb.append('\n');
+                    }
+                }
+                if (rejected) {
+                    sb.append("\nThe remote has commits your project doesn't have "
+                            + "(often a README added when the repo was created). "
+                            + "Click Pull to merge them, then push again — or use Force push to overwrite the remote.");
+                }
+                return sb.toString().isBlank() ? "Pushed" : sb.toString().strip();
+            } finally {
+                setRemoteUrl(git, origUrl);
             }
-            return sb.toString().isBlank() ? "Pushed" : sb.toString();
         } catch (GitAPIException | IOException e) {
-            throw TexleafException.gitError(e.getMessage());
+            throw TexleafException.gitError(redact(e.getMessage()));
         }
     }
 
     public String pull(Path dir, String username, String password) {
         try (Git git = Git.open(dir.toFile())) {
-            if (remoteUrl(dir) == null) throw TexleafException.noRemote();
-            var result = git.pull()
-                    .setCredentialsProvider(credentials(username, password))
-                    .call();
-            return result.isSuccessful() ? "Pull successful" : "Pull finished with conflicts — check status";
-        } catch (GitAPIException | IOException e) {
-            throw TexleafException.gitError(e.getMessage());
+            String origUrl = remoteUrl(dir);
+            if (origUrl == null) throw TexleafException.noRemote();
+            String branch = git.getRepository().getBranch();
+            ensureFetchRefSpec(git);
+
+            String authUrl = embedCredentials(origUrl, username, password);
+            setRemoteUrl(git, authUrl);
+
+            try {
+                var result = git.pull()
+                        .setRemote("origin")
+                        .setRemoteBranchName(branch)
+                        .call();
+                return result.isSuccessful()
+                        ? "Pull successful"
+                        : "Pull finished with conflicts — check status";
+            } catch (GitAPIException e) {
+                String msg = e.getMessage();
+                if (msg != null && msg.contains("Nothing to fetch")) return "Remote is up to date";
+                throw TexleafException.gitError(redact(msg));
+            } finally {
+                setRemoteUrl(git, origUrl);
+            }
+        } catch (IOException e) {
+            throw TexleafException.gitError(redact(e.getMessage()));
         }
     }
 
     public void cloneInto(String url, Path dir, String username, String password) {
         try (Git ignored = Git.cloneRepository()
-                .setURI(url)
+                .setURI(embedCredentials(url, username, password))
                 .setDirectory(dir.toFile())
-                .setCredentialsProvider(credentials(username, password))
                 .call()) {
-            // cloned; handle closed by try-with-resources
-        } catch (GitAPIException e) {
+            // strip credentials from the cloned repo's remote URL
+            Git cloned = Git.open(dir.toFile());
+            setRemoteUrl(cloned, url);
+            cloned.close();
+        } catch (GitAPIException | IOException e) {
             throw TexleafException.gitError(e.getMessage());
         }
     }
 
-    private CredentialsProvider credentials(String username, String password) {
-        if (username == null || username.isBlank()) return null;
-        return new UsernamePasswordCredentialsProvider(username, password == null ? "" : password);
+    /** Embed username:password into an https:// URL for JGit transport. */
+    private String embedCredentials(String url, String username, String password) {
+        if (username == null || username.isBlank()) return url;
+        try {
+            char separator = url.contains("?") ? '&' : '?';
+            // JGit doesn't always handle URIish user/pass well; use URLEncoder + string replace
+            String userInfo = URLEncoder.encode(username, StandardCharsets.UTF_8) + ':' + URLEncoder.encode(password == null ? "" : password, StandardCharsets.UTF_8);
+            return url.replaceFirst("://", "://" + userInfo + "@");
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    /** Write a remote origin URL directly into the git config (no URIish parsing involved). */
+    private void setRemoteUrl(Git git, String url) throws IOException {
+        var config = git.getRepository().getConfig();
+        config.setString("remote", "origin", "url", url);
+        config.save();
+    }
+
+    /**
+     * Ensure remote.origin has a fetch refspec. remoteSetUrl / a bare url write leaves it out,
+     * which makes fetch and pull fail with "Nothing to fetch."
+     */
+    private void ensureFetchRefSpec(Git git) throws IOException {
+        var config = git.getRepository().getConfig();
+        if (config.getStringList("remote", "origin", "fetch").length == 0) {
+            config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*");
+            config.save();
+        }
+    }
+
+    private String rootMessage(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        return cause.getMessage() == null ? e.toString() : cause.getMessage();
+    }
+
+    /** Strip any embedded credentials (://user:pass@host) from a message before it reaches the client. */
+    private String redact(String s) {
+        return s == null ? "" : s.replaceAll("://[^/@\\s]+@", "://***@");
     }
 
     private ObjectId resolve(Repository repo, String sha) throws IOException {

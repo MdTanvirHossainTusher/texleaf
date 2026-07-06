@@ -37,9 +37,14 @@ public interface SuccessCodes {
     String BRANCH_SWITCHED    = "BRANCH_SWITCHED";
     String REMOTE_FETCHED     = "REMOTE_FETCHED";
     String REMOTE_SET         = "REMOTE_SET";
+    String CREDENTIALS_SAVED  = "CREDENTIALS_SAVED";
+    String CREDENTIALS_CLEARED = "CREDENTIALS_CLEARED";
     String PUSHED             = "PUSHED";
     String PULLED             = "PULLED";
 
     // Compile
     String COMPILE_FINISHED   = "COMPILE_FINISHED";
+
+    // Chat
+    String CHAT_FETCHED       = "CHAT_FETCHED";
 }
