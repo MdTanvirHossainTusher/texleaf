@@ -1,0 +1,5 @@
+build/
+.gradle/
+data/
+frontend/node_modules/
+frontend/.next/

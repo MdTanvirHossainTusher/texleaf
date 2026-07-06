@@ -1,0 +1,6 @@
+frontend/
+build/
+.gradle/
+data/
+*.md
+compose*.yml

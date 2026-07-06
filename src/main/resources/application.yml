@@ -1,0 +1,42 @@
+server:
+  port: ${SERVER_PORT:8095}
+
+spring:
+  application:
+    name: texleaf
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5443}/${DB_NAME:texleaf_db}
+    username: ${DB_USERNAME:texleaf_user}
+    password: ${DB_PASSWORD:texleaf_pass}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 50MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-texleaf-dev-secret-at-least-32-chars}
+    ttl-hours: ${JWT_TTL_HOURS:24}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  storage:
+    root: ${APP_STORAGE_ROOT:./data/projects}
+  latex:
+    engine: ${LATEX_ENGINE:./tools/tectonic}
+    timeout-seconds: ${LATEX_TIMEOUT_SECONDS:180}
+
+logging:
+  level:
+    org.eclipse.jgit: warn
